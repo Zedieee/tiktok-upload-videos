@@ -4,7 +4,7 @@ import {
   downloadFileBuffer,
   moveFileToPublished,
 } from "@/lib/drive";
-import { uploadVideoToZernio, scheduleTikTokPost } from "@/lib/zernio";
+import { uploadMediaToZernio, scheduleTikTokPost } from "@/lib/zernio";
 import { DailyManifest } from "@/types/manifest";
 
 export const maxDuration = 300; // Hasta 300s en Vercel Pro
@@ -44,6 +44,7 @@ export async function GET(req: NextRequest) {
       status: "scheduled" | "error";
       scheduledFor?: string;
       zernioPostId?: string | null;
+      hasThumbnail?: boolean;
       reason?: string;
     }> = [];
 
@@ -61,28 +62,61 @@ export async function GET(req: NextRequest) {
       }
 
       try {
+        // Descargar y subir video MP4
         const videoBuffer = await downloadFileBuffer(videoFile.id);
-        const zernioMediaUrl = await uploadVideoToZernio(videoBuffer, item.filename);
+        const zernioMediaUrl = await uploadMediaToZernio(
+          videoBuffer,
+          item.filename,
+          "video/mp4"
+        );
 
+        // Descargar y subir thumbnail si existe en manifest y en Drive
+        let thumbnailUrl: string | undefined;
+        let thumbFileId: string | undefined;
+
+        if (item.thumbnailFilename) {
+          const thumbFile = files.find((f) => f.name === item.thumbnailFilename);
+          if (thumbFile) {
+            const thumbBuffer = await downloadFileBuffer(thumbFile.id);
+            const mimeType = item.thumbnailFilename.toLowerCase().endsWith(".png")
+              ? "image/png"
+              : "image/jpeg";
+            thumbnailUrl = await uploadMediaToZernio(
+              thumbBuffer,
+              item.thumbnailFilename,
+              mimeType
+            );
+            thumbFileId = thumbFile.id;
+          }
+        }
+
+        // Construir caption y fecha programada
         const formattedHashtags = item.hashtags
           .map((tag) => (tag.startsWith("#") ? tag : `#${tag}`))
           .join(" ");
         const caption = `${item.description}\n\n${formattedHashtags}`.trim();
         const scheduledForISO = `${manifest.date}T${item.scheduledTime}:00`;
 
+        // Programar publicación en Zernio
         const postResponse = await scheduleTikTokPost({
           videoUrl: zernioMediaUrl,
+          thumbnailUrl,
           caption,
           scheduledForISO,
         });
 
+        // Mover MP4 y thumbnail (si aplica) a TikTok_Publicados/
         await moveFileToPublished(videoFile.id);
+        if (thumbFileId) {
+          await moveFileToPublished(thumbFileId);
+        }
 
         results.push({
           filename: item.filename,
           status: "scheduled",
           scheduledFor: scheduledForISO,
           zernioPostId: postResponse?.id || postResponse?._id || null,
+          hasThumbnail: Boolean(thumbnailUrl),
         });
       } catch (videoErr: unknown) {
         const reason =

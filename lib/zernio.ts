@@ -5,11 +5,16 @@ interface PresignResponse {
   publicUrl: string;
 }
 
-export async function uploadVideoToZernio(
+export async function uploadMediaToZernio(
   buffer: Buffer,
-  filename: string
+  filename: string,
+  contentType: "video/mp4" | "image/jpeg" | "image/png" = "video/mp4"
 ): Promise<string> {
-  const apiKey = process.env.ZERNIO_API_KEY!;
+  const apiKey = process.env.ZERNIO_API_KEY?.trim();
+
+  if (!apiKey) {
+    throw new Error("ZERNIO_API_KEY está vacío o no definido");
+  }
 
   // 1. Solicitar URL firmada (presigned URL)
   const presignRes = await fetch(`${ZERNIO_BASE_URL}/media/presign`, {
@@ -20,7 +25,7 @@ export async function uploadVideoToZernio(
     },
     body: JSON.stringify({
       filename,
-      contentType: "video/mp4",
+      contentType,
     }),
   });
 
@@ -31,11 +36,11 @@ export async function uploadVideoToZernio(
 
   const { uploadUrl, publicUrl } = (await presignRes.json()) as PresignResponse;
 
-  // 2. Subir el MP4 directamente a la URL firmada
+  // 2. Subir el archivo binario directamente a la URL firmada
   const uploadRes = await fetch(uploadUrl, {
     method: "PUT",
     headers: {
-      "Content-Type": "video/mp4",
+      "Content-Type": contentType,
       "Content-Length": buffer.byteLength.toString(),
     },
     body: new Uint8Array(buffer),
@@ -51,13 +56,18 @@ export async function uploadVideoToZernio(
 
 export interface ScheduleTikTokInput {
   videoUrl: string;
+  thumbnailUrl?: string;
   caption: string;
   scheduledForISO: string; // Formato "YYYY-MM-DDTHH:mm:ss" en America/Mexico_City
 }
 
 export async function scheduleTikTokPost(input: ScheduleTikTokInput) {
-  const apiKey = process.env.ZERNIO_API_KEY!;
-  const tiktokAccountId = process.env.ZERNIO_TIKTOK_ACCOUNT_ID!;
+  const apiKey = process.env.ZERNIO_API_KEY?.trim();
+  const tiktokAccountId = process.env.ZERNIO_TIKTOK_ACCOUNT_ID?.trim();
+
+  if (!apiKey || !tiktokAccountId) {
+    throw new Error("Falta ZERNIO_API_KEY o ZERNIO_TIKTOK_ACCOUNT_ID");
+  }
 
   const payload = {
     content: input.caption,
@@ -67,6 +77,7 @@ export async function scheduleTikTokPost(input: ScheduleTikTokInput) {
       {
         type: "video",
         url: input.videoUrl,
+        ...(input.thumbnailUrl ? { thumbnailUrl: input.thumbnailUrl } : {}),
       },
     ],
     platforms: [
@@ -80,6 +91,7 @@ export async function scheduleTikTokPost(input: ScheduleTikTokInput) {
           allow_stitch: true,
           content_preview_confirmed: true,
           express_consent_given: true,
+          video_cover_timestamp_ms: 1500,
         },
       },
     ],
