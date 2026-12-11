@@ -44,7 +44,7 @@ export async function GET(req: NextRequest) {
       status: "scheduled" | "error";
       scheduledFor?: string;
       zernioPostId?: string | null;
-      hasThumbnail?: boolean;
+      hasCover?: boolean;
       reason?: string;
     }> = [];
 
@@ -70,8 +70,8 @@ export async function GET(req: NextRequest) {
           "video/mp4"
         );
 
-        // Descargar y subir thumbnail si existe en manifest y en Drive
-        let thumbnailUrl: string | undefined;
+        // Descargar y subir miniatura si existe en manifest y en Drive
+        let coverUrl: string | undefined;
         let thumbFileId: string | undefined;
 
         if (item.thumbnailFilename) {
@@ -81,7 +81,7 @@ export async function GET(req: NextRequest) {
             const mimeType = item.thumbnailFilename.toLowerCase().endsWith(".png")
               ? "image/png"
               : "image/jpeg";
-            thumbnailUrl = await uploadMediaToZernio(
+            coverUrl = await uploadMediaToZernio(
               thumbBuffer,
               item.thumbnailFilename,
               mimeType
@@ -97,15 +97,15 @@ export async function GET(req: NextRequest) {
         const caption = `${item.description}\n\n${formattedHashtags}`.trim();
         const scheduledForISO = `${manifest.date}T${item.scheduledTime}:00`;
 
-        // Programar publicación en Zernio
+        // Programar publicación en Zernio con video_cover_image_url
         const postResponse = await scheduleTikTokPost({
           videoUrl: zernioMediaUrl,
-          thumbnailUrl,
+          coverUrl,
           caption,
           scheduledForISO,
         });
 
-        // Mover MP4 y thumbnail (si aplica) a TikTok_Publicados/
+        // Mover MP4 y miniatura (si aplica) a TikTok_Publicados/
         await moveFileToPublished(videoFile.id);
         if (thumbFileId) {
           await moveFileToPublished(thumbFileId);
@@ -116,7 +116,7 @@ export async function GET(req: NextRequest) {
           status: "scheduled",
           scheduledFor: scheduledForISO,
           zernioPostId: postResponse?.id || postResponse?._id || null,
-          hasThumbnail: Boolean(thumbnailUrl),
+          hasCover: Boolean(coverUrl),
         });
       } catch (videoErr: unknown) {
         const reason =

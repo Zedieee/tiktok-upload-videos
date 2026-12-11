@@ -36,7 +36,7 @@ export async function uploadMediaToZernio(
 
   const { uploadUrl, publicUrl } = (await presignRes.json()) as PresignResponse;
 
-  // 2. Subir el archivo binario directamente a la URL firmada
+  // 2. Subir el binario directamente a la URL firmada
   const uploadRes = await fetch(uploadUrl, {
     method: "PUT",
     headers: {
@@ -56,7 +56,7 @@ export async function uploadMediaToZernio(
 
 export interface ScheduleTikTokInput {
   videoUrl: string;
-  thumbnailUrl?: string;
+  coverUrl?: string;
   caption: string;
   scheduledForISO: string; // Formato "YYYY-MM-DDTHH:mm:ss" en America/Mexico_City
 }
@@ -77,7 +77,6 @@ export async function scheduleTikTokPost(input: ScheduleTikTokInput) {
       {
         type: "video",
         url: input.videoUrl,
-        ...(input.thumbnailUrl ? { thumbnailUrl: input.thumbnailUrl } : {}),
       },
     ],
     platforms: [
@@ -91,7 +90,9 @@ export async function scheduleTikTokPost(input: ScheduleTikTokInput) {
           allow_stitch: true,
           content_preview_confirmed: true,
           express_consent_given: true,
-          video_cover_timestamp_ms: 1500,
+          ...(input.coverUrl
+            ? { video_cover_image_url: input.coverUrl }
+            : { video_cover_timestamp_ms: 0 }),
         },
       },
     ],
