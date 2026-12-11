@@ -4,10 +4,21 @@ import {
   downloadFileBuffer,
   moveFileToPublished,
 } from "@/lib/drive";
-import { uploadMediaToZernio, scheduleTikTokPost } from "@/lib/zernio";
+import {
+  uploadMediaToZernio,
+  publishTikTokPost,
+  SupportedMediaMimeType,
+} from "@/lib/zernio";
 import { DailyManifest } from "@/types/manifest";
 
 export const maxDuration = 300; // Hasta 300s en Vercel Pro
+
+function getImageMimeType(filename: string): SupportedMediaMimeType {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".webp")) return "image/webp";
+  return "image/jpeg";
+}
 
 export async function GET(req: NextRequest) {
   // 1. Verificar CRON_SECRET
@@ -41,8 +52,7 @@ export async function GET(req: NextRequest) {
 
     const results: Array<{
       filename: string;
-      status: "scheduled" | "error";
-      scheduledFor?: string;
+      status: "published" | "error";
       zernioPostId?: string | null;
       hasCover?: boolean;
       reason?: string;
@@ -70,7 +80,7 @@ export async function GET(req: NextRequest) {
           "video/mp4"
         );
 
-        // Descargar y subir miniatura si existe en manifest y en Drive
+        // Descargar y subir miniatura (.jpg, .png o .webp) si existe
         let coverUrl: string | undefined;
         let thumbFileId: string | undefined;
 
@@ -78,9 +88,7 @@ export async function GET(req: NextRequest) {
           const thumbFile = files.find((f) => f.name === item.thumbnailFilename);
           if (thumbFile) {
             const thumbBuffer = await downloadFileBuffer(thumbFile.id);
-            const mimeType = item.thumbnailFilename.toLowerCase().endsWith(".png")
-              ? "image/png"
-              : "image/jpeg";
+            const mimeType = getImageMimeType(item.thumbnailFilename);
             coverUrl = await uploadMediaToZernio(
               thumbBuffer,
               item.thumbnailFilename,
@@ -90,19 +98,17 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        // Construir caption y fecha programada
+        // Construir caption
         const formattedHashtags = item.hashtags
           .map((tag) => (tag.startsWith("#") ? tag : `#${tag}`))
           .join(" ");
         const caption = `${item.description}\n\n${formattedHashtags}`.trim();
-        const scheduledForISO = `${manifest.date}T${item.scheduledTime}:00`;
 
-        // Programar publicación en Zernio con video_cover_image_url
-        const postResponse = await scheduleTikTokPost({
+        // Publicar directamente en Zernio (publishNow: true)
+        const postResponse = await publishTikTokPost({
           videoUrl: zernioMediaUrl,
           coverUrl,
           caption,
-          scheduledForISO,
         });
 
         // Mover MP4 y miniatura (si aplica) a TikTok_Publicados/
@@ -113,8 +119,7 @@ export async function GET(req: NextRequest) {
 
         results.push({
           filename: item.filename,
-          status: "scheduled",
-          scheduledFor: scheduledForISO,
+          status: "published",
           zernioPostId: postResponse?.id || postResponse?._id || null,
           hasCover: Boolean(coverUrl),
         });
@@ -130,10 +135,10 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // 5. Mover manifest.json SOLO si todos los videos fueron programados con éxito
+    // 5. Mover manifest.json SOLO si todos los videos fueron publicados con éxito
     const allSucceeded =
       results.length === manifest.videos.length &&
-      results.every((r) => r.status === "scheduled");
+      results.every((r) => r.status === "published");
 
     if (allSucceeded) {
       await moveFileToPublished(manifestFile.id);

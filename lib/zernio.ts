@@ -5,10 +5,16 @@ interface PresignResponse {
   publicUrl: string;
 }
 
+export type SupportedMediaMimeType =
+  | "video/mp4"
+  | "image/jpeg"
+  | "image/png"
+  | "image/webp";
+
 export async function uploadMediaToZernio(
   buffer: Buffer,
   filename: string,
-  contentType: "video/mp4" | "image/jpeg" | "image/png" = "video/mp4"
+  contentType: SupportedMediaMimeType = "video/mp4"
 ): Promise<string> {
   const apiKey = process.env.ZERNIO_API_KEY?.trim();
 
@@ -54,14 +60,13 @@ export async function uploadMediaToZernio(
   return publicUrl;
 }
 
-export interface ScheduleTikTokInput {
+export interface PublishTikTokInput {
   videoUrl: string;
   coverUrl?: string;
   caption: string;
-  scheduledForISO: string; // Formato "YYYY-MM-DDTHH:mm:ss" en America/Mexico_City
 }
 
-export async function scheduleTikTokPost(input: ScheduleTikTokInput) {
+export async function publishTikTokPost(input: PublishTikTokInput) {
   const apiKey = process.env.ZERNIO_API_KEY?.trim();
   const tiktokAccountId = process.env.ZERNIO_TIKTOK_ACCOUNT_ID?.trim();
 
@@ -71,32 +76,40 @@ export async function scheduleTikTokPost(input: ScheduleTikTokInput) {
 
   const payload = {
     content: input.caption,
-    scheduledFor: input.scheduledForISO,
-    timezone: "America/Mexico_City",
+    publishNow: true,
+
     mediaItems: [
       {
         type: "video",
         url: input.videoUrl,
       },
     ],
+
     platforms: [
       {
         platform: "tiktok",
         accountId: tiktokAccountId,
-        tiktokSettings: {
-          privacy_level: "PUBLIC_TO_EVERYONE",
-          allow_comment: true,
-          allow_duet: true,
-          allow_stitch: true,
-          content_preview_confirmed: true,
-          express_consent_given: true,
-          ...(input.coverUrl
-            ? { video_cover_image_url: input.coverUrl }
-            : { video_cover_timestamp_ms: 0 }),
-        },
       },
     ],
+
+    // Nivel raíz del payload (fuera de platforms)
+    tiktokSettings: {
+      privacy_level: "PUBLIC_TO_EVERYONE",
+      allow_comment: true,
+      allow_duet: true,
+      allow_stitch: true,
+
+      ...(input.coverUrl
+        ? { video_cover_image_url: input.coverUrl }
+        : { video_cover_timestamp_ms: 0 }),
+
+      content_preview_confirmed: true,
+      express_consent_given: true,
+    },
   };
+
+  console.log("TikTok cover URL:", input.coverUrl ?? "Sin portada (usando timestamp 0)");
+  console.log("Payload Zernio:", JSON.stringify(payload, null, 2));
 
   const res = await fetch(`${ZERNIO_BASE_URL}/posts`, {
     method: "POST",
@@ -107,10 +120,27 @@ export async function scheduleTikTokPost(input: ScheduleTikTokInput) {
     body: JSON.stringify(payload),
   });
 
+  const responseData = await res.json();
+
   if (!res.ok) {
-    const err = await res.text();
-    throw new Error(`Error creando post en Zernio (${res.status}): ${err}`);
+    throw new Error(
+      `Error creando post en Zernio (${res.status}): ${JSON.stringify(responseData)}`
+    );
   }
 
-  return res.json();
+  // Zernio puede devolver HTTP 207 aunque TikTok falle internamente
+  const tiktokResult = responseData.post?.platforms?.find(
+    (p: { platform: string }) => p.platform === "tiktok"
+  );
+
+  if (
+    responseData.post?.status === "failed" ||
+    tiktokResult?.status === "failed"
+  ) {
+    throw new Error(
+      tiktokResult?.errorMessage || "TikTok rechazó la publicación"
+    );
+  }
+
+  return responseData.post ?? responseData;
 }
