@@ -20,6 +20,27 @@ function getImageMimeType(filename: string): SupportedMediaMimeType {
   return "image/jpeg";
 }
 
+function getMexicoCityISOPlusMinutes(minutesToAdd: number): string {
+  const targetDate = new Date(Date.now() + minutesToAdd * 60 * 1000);
+
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Mexico_City",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(targetDate);
+
+  const get = (type: string) =>
+    parts.find((p) => p.type === type)?.value ?? "00";
+
+  const hour = get("hour") === "24" ? "00" : get("hour");
+  return `${get("year")}-${get("month")}-${get("day")}T${hour}:${get("minute")}:${get("second")}`;
+}
+
 export async function GET(req: NextRequest) {
   // 1. Verificar CRON_SECRET
   const authHeader = req.headers.get("authorization");
@@ -52,14 +73,16 @@ export async function GET(req: NextRequest) {
 
     const results: Array<{
       filename: string;
-      status: "published" | "error";
+      status: "scheduled" | "error";
+      scheduledFor?: string;
       zernioPostId?: string | null;
       hasCover?: boolean;
       reason?: string;
     }> = [];
 
-    // 4. Procesar cada video del manifest de forma aislada
-    for (const item of manifest.videos) {
+    // 4. Procesar cada video del manifest con 10 minutos de diferencia entre sí
+    for (let i = 0; i < manifest.videos.length; i++) {
+      const item = manifest.videos[i];
       const videoFile = files.find((f) => f.name === item.filename);
 
       if (!videoFile) {
@@ -104,11 +127,16 @@ export async function GET(req: NextRequest) {
           .join(" ");
         const caption = `${item.description}\n\n${formattedHashtags}`.trim();
 
-        // Publicar directamente en Zernio (publishNow: true)
+        // Programar con 10 min de separación: +2 min, +12 min, +22 min
+        const offsetMinutes = 2 + i * 10;
+        const scheduledForISO = getMexicoCityISOPlusMinutes(offsetMinutes);
+
+        // Programar en Zernio con video_cover_image_url
         const postResponse = await publishTikTokPost({
           videoUrl: zernioMediaUrl,
           coverUrl,
           caption,
+          scheduledForISO,
         });
 
         // Mover MP4 y miniatura (si aplica) a TikTok_Publicados/
@@ -119,7 +147,8 @@ export async function GET(req: NextRequest) {
 
         results.push({
           filename: item.filename,
-          status: "published",
+          status: "scheduled",
+          scheduledFor: scheduledForISO,
           zernioPostId: postResponse?.id || postResponse?._id || null,
           hasCover: Boolean(coverUrl),
         });
@@ -135,10 +164,10 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // 5. Mover manifest.json SOLO si todos los videos fueron publicados con éxito
+    // 5. Mover manifest.json SOLO si todos los videos fueron programados con éxito
     const allSucceeded =
       results.length === manifest.videos.length &&
-      results.every((r) => r.status === "published");
+      results.every((r) => r.status === "scheduled");
 
     if (allSucceeded) {
       await moveFileToPublished(manifestFile.id);

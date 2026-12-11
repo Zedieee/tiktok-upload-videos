@@ -64,6 +64,7 @@ export interface PublishTikTokInput {
   videoUrl: string;
   coverUrl?: string;
   caption: string;
+  scheduledForISO: string; // Formato "YYYY-MM-DDTHH:mm:ss" en America/Mexico_City
 }
 
 export async function publishTikTokPost(input: PublishTikTokInput) {
@@ -76,7 +77,8 @@ export async function publishTikTokPost(input: PublishTikTokInput) {
 
   const payload = {
     content: input.caption,
-    publishNow: true,
+    scheduledFor: input.scheduledForISO,
+    timezone: "America/Mexico_City",
 
     mediaItems: [
       {
