@@ -73,11 +73,13 @@ export async function scheduleTikTokPost(input: ScheduleTikTokInput) {
       {
         platform: "tiktok",
         accountId: tiktokAccountId,
-        platformSpecificData: {
-          privacyLevel: "PUBLIC_TO_EVERYONE",
-          allowComment: true,
-          allowDuet: true,
-          allowStitch: true,
+        tiktokSettings: {
+          privacy_level: "PUBLIC_TO_EVERYONE",
+          allow_comment: true,
+          allow_duet: true,
+          allow_stitch: true,
+          content_preview_confirmed: true,
+          express_consent_given: true,
         },
       },
     ],

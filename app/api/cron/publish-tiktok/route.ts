@@ -7,9 +7,7 @@ import {
 import { uploadVideoToZernio, scheduleTikTokPost } from "@/lib/zernio";
 import { DailyManifest } from "@/types/manifest";
 
-
 export const maxDuration = 300; // Hasta 300s en Vercel Pro
-
 
 export async function GET(req: NextRequest) {
   // 1. Verificar CRON_SECRET
@@ -41,9 +39,15 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const results = [];
+    const results: Array<{
+      filename: string;
+      status: "scheduled" | "error";
+      scheduledFor?: string;
+      zernioPostId?: string | null;
+      reason?: string;
+    }> = [];
 
-    // 4. Procesar cada video del manifest
+    // 4. Procesar cada video del manifest de forma aislada
     for (const item of manifest.videos) {
       const videoFile = files.find((f) => f.name === item.filename);
 
@@ -56,47 +60,60 @@ export async function GET(req: NextRequest) {
         continue;
       }
 
-      // Descargar MP4
-      const videoBuffer = await downloadFileBuffer(videoFile.id);
+      try {
+        const videoBuffer = await downloadFileBuffer(videoFile.id);
+        const zernioMediaUrl = await uploadVideoToZernio(videoBuffer, item.filename);
 
-      // Subir a Zernio
-      const zernioMediaUrl = await uploadVideoToZernio(videoBuffer, item.filename);
+        const formattedHashtags = item.hashtags
+          .map((tag) => (tag.startsWith("#") ? tag : `#${tag}`))
+          .join(" ");
+        const caption = `${item.description}\n\n${formattedHashtags}`.trim();
+        const scheduledForISO = `${manifest.date}T${item.scheduledTime}:00`;
 
-      // Construir caption (descripción + 5 hashtags)
-      const formattedHashtags = item.hashtags
-        .map((tag) => (tag.startsWith("#") ? tag : `#${tag}`))
-        .join(" ");
-      const caption = `${item.description}\n\n${formattedHashtags}`.trim();
+        const postResponse = await scheduleTikTokPost({
+          videoUrl: zernioMediaUrl,
+          caption,
+          scheduledForISO,
+        });
 
-      // Construir fecha/hora local MX (YYYY-MM-DDTHH:mm:00)
-      const scheduledForISO = `${manifest.date}T${item.scheduledTime}:00`;
+        await moveFileToPublished(videoFile.id);
 
-      // Programar publicación en Zernio
-      const postResponse = await scheduleTikTokPost({
-        videoUrl: zernioMediaUrl,
-        caption,
-        scheduledForISO,
-      });
-
-      // Mover MP4 a TikTok_Publicados/
-      await moveFileToPublished(videoFile.id);
-
-      results.push({
-        filename: item.filename,
-        status: "scheduled",
-        scheduledFor: scheduledForISO,
-        zernioPostId: postResponse?.id || postResponse?._id || null,
-      });
+        results.push({
+          filename: item.filename,
+          status: "scheduled",
+          scheduledFor: scheduledForISO,
+          zernioPostId: postResponse?.id || postResponse?._id || null,
+        });
+      } catch (videoErr: unknown) {
+        const reason =
+          videoErr instanceof Error ? videoErr.message : "Error procesando video";
+        console.error(`Error con ${item.filename}:`, reason);
+        results.push({
+          filename: item.filename,
+          status: "error",
+          reason,
+        });
+      }
     }
 
-    // 5. Archivar manifest.json con timestamp para evitar colisiones de nombre
-    await moveFileToPublished(manifestFile.id);
+    // 5. Mover manifest.json SOLO si todos los videos fueron programados con éxito
+    const allSucceeded =
+      results.length === manifest.videos.length &&
+      results.every((r) => r.status === "scheduled");
 
-    return NextResponse.json({
-      status: "completed",
-      date: manifest.date,
-      processed: results,
-    });
+    if (allSucceeded) {
+      await moveFileToPublished(manifestFile.id);
+    }
+
+    return NextResponse.json(
+      {
+        status: allSucceeded ? "completed" : "partial_failure",
+        date: manifest.date,
+        manifestArchived: allSucceeded,
+        processed: results,
+      },
+      { status: allSucceeded ? 200 : 207 }
+    );
   } catch (error: unknown) {
     console.error("Error en cron publish-tiktok:", error);
     const message = error instanceof Error ? error.message : "Error desconocido";
