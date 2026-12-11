@@ -7,9 +7,9 @@ import {
 import { uploadVideoToZernio, scheduleTikTokPost } from "@/lib/zernio";
 import { DailyManifest } from "@/types/manifest";
 
-export const runtime = "nodejs";
+
 export const maxDuration = 300; // Hasta 300s en Vercel Pro
-export const dynamic = "force-dynamic";
+
 
 export async function GET(req: NextRequest) {
   // 1. Verificar CRON_SECRET
